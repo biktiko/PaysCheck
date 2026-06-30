@@ -1,0 +1,178 @@
+import * as XLSX from 'xlsx';
+
+// Utility to clean strings (names)
+export const cleanString = (str) => {
+  if (str === undefined || str === null) return '';
+  return String(str).trim().toLowerCase();
+};
+
+// Utility to clean bank accounts (remove spaces, dashes)
+export const cleanAccount = (acc) => {
+  if (acc === undefined || acc === null) return '';
+  return String(acc).replace(/[\s-]/g, '').trim();
+};
+
+// Utility to clean amounts (extract digits)
+export const cleanAmount = (amountStr) => {
+  if (amountStr === undefined || amountStr === null) return 0;
+  let s = String(amountStr).replace(/,\d{2}$/, ''); // Remove decimal ,00 if exists
+  const match = s.match(/\d+/g);
+  if (match) {
+    return parseInt(match.join(''), 10);
+  }
+  return 0;
+};
+
+// Parse Excel file and return JSON
+export const parseExcelFile = (file, asArray = false) => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = e.target.result;
+        const workbook = XLSX.read(data, { type: 'binary' });
+        const firstSheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[firstSheetName];
+        
+        const options = asArray ? { header: 1, defval: '' } : { defval: '' };
+        const json = XLSX.utils.sheet_to_json(worksheet, options);
+        resolve(json);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    reader.onerror = (err) => reject(err);
+    reader.readAsBinaryString(file);
+  });
+};
+
+// Compare the two lists
+export const compareData = (transfersRaw, payouts) => {
+  const matches = [];
+  const missingInPayouts = []; 
+  const missingInTransfers = []; 
+
+  // transfersRaw is array of arrays (header: 1)
+  // Remove the header row (index 0) if it looks like headers
+  const transfers = transfersRaw.slice(1);
+
+  // Normalize data first
+  const tData = transfers.map(row => {
+    // Assuming column 0 = Name, 1 = Account, 2 = Amount
+    const rawName = row[0] || '';
+    const rawAcc = row[1] || '';
+    const rawAmount = row[2] || '';
+    const rawDate = row[3] || '';
+
+    return {
+      original: row,
+      name: cleanString(rawName),
+      rawName: rawName,
+      account: cleanAccount(rawAcc),
+      amount: cleanAmount(rawAmount),
+      rawAmount: rawAmount,
+      rawDate: rawDate
+    };
+  }).filter(t => t.name !== '' || t.account !== ''); // Ignore completely empty rows
+
+  const pData = payouts
+    .filter(p => p['Status'] === 'Payed' && p['Region'] !== 'Georgia')
+    .map(p => {
+      const rawModifyDate = p['Modify Date'] || '';
+      const modifyDay = rawModifyDate.split(' ')[0] || '';
+      
+      return {
+        original: p,
+        name: cleanString(p['Winner Full Name']),
+        rawName: p['Winner Full Name'] || '',
+        account: cleanAccount(p['Bank Account (IBAN)']),
+        amount: cleanAmount(p['Prize Name']),
+        rawAmount: p['Prize Name'] || '',
+        status: p['Status'],
+        rawModifyDate: rawModifyDate,
+        modifyDay: modifyDay
+      };
+    }).filter(p => p.name !== '' || p.account !== '');
+
+  // We group by Name OR Account, but actually the user said:
+  // "идентификация должна проходить по ФИО+банкоский счет+сумма"
+  // So the identity is the combination of Name + Account.
+  // We'll use Name+Account as the group key.
+  // If one of them is missing, we use whatever is available to form the key.
+  
+  const getGroupKey = (name, account) => `${name}___${account}`;
+  
+  const groups = new Map();
+
+  tData.forEach(t => {
+    const key = getGroupKey(t.name, t.account);
+    if (!groups.has(key)) groups.set(key, { transfers: [], payouts: [] });
+    groups.get(key).transfers.push(t);
+  });
+
+  pData.forEach(p => {
+    // To maximize matches if there's a slight discrepancy (like name exists, account empty),
+    // we use the same key formula.
+    const key = getGroupKey(p.name, p.account);
+    if (!groups.has(key)) groups.set(key, { transfers: [], payouts: [] });
+    groups.get(key).payouts.push(p);
+  });
+
+  groups.forEach((group, key) => {
+    let tList = [...group.transfers];
+    let pList = [...group.payouts];
+
+    // 1. Find exact matches (Name + Account + Amount)
+    for (let i = tList.length - 1; i >= 0; i--) {
+      const t = tList[i];
+      const pIdx = pList.findIndex(p => p.amount === t.amount);
+      if (pIdx !== -1) {
+        // Match found!
+        matches.push({ transfer: t, payout: pList[pIdx] });
+        tList.splice(i, 1);
+        pList.splice(pIdx, 1);
+      }
+    }
+
+    // 2. Whatever is left in tList is missing in payouts (admin)
+    tList.forEach(t => missingInPayouts.push(t));
+
+    // 3. Whatever is left in pList is missing in transfers (finance)
+    pList.forEach(p => missingInTransfers.push(p));
+  });
+
+  return { matches, missingInPayouts, missingInTransfers };
+};
+
+// Export to XLSX
+export const exportToExcel = (results, filename = 'payscheck_results.xlsx') => {
+  const wb = XLSX.utils.book_new();
+
+  const headers = ['Կատեգորիա', 'Անուն (Ֆինանսներ)', 'Անուն (Ադմինկա)', 'Հաշվեհամար', 'Գումար (Ֆինանսներ)', 'Գումար (Ադմինկա)', 'Ամսաթիվ (Ֆինանսներ)', 'Ամսաթիվ (Ադմինկա)', 'Կարգավիճակ'];
+
+  // Sheet 1: Համընկնումներ
+  const matchesData = [headers];
+  results.matches.forEach(m => {
+    matchesData.push(["ՀԱՄԸՆԿՆՈՒՄ", m.transfer.rawName || '', m.payout.rawName || '', m.transfer.account || m.payout.account, m.transfer.rawAmount || '', m.payout.rawAmount || '', m.transfer.rawDate || '', m.payout.rawModifyDate || '', m.payout.status || '']);
+  });
+  const ws1 = XLSX.utils.aoa_to_sheet(matchesData);
+  XLSX.utils.book_append_sheet(wb, ws1, "Համընկնումներ");
+
+  // Sheet 2: Միայն Ֆինանսներ (Missing in Payouts)
+  const financeOnlyData = [headers];
+  results.missingInPayouts.forEach(t => {
+    financeOnlyData.push(["ԲԱՑԱԿԱՅՈՒՄ Է ԱԴՄԻՆԿԱՅՈՒՄ", t.rawName || '', '', t.account, t.rawAmount || '', '', t.rawDate || '', '', '']);
+  });
+  const ws2 = XLSX.utils.aoa_to_sheet(financeOnlyData);
+  XLSX.utils.book_append_sheet(wb, ws2, "Միայն Ֆինանսներ");
+
+  // Sheet 3: Միայն Ադմինկա (Missing in Transfers)
+  const adminOnlyData = [headers];
+  results.missingInTransfers.forEach(p => {
+    adminOnlyData.push(["ԲԱՑԱԿԱՅՈՒՄ Է ՖԻՆԱՆՍՆԵՐՈՒՄ", '', p.rawName || '', p.account, '', p.rawAmount || '', '', p.rawModifyDate || '', p.status || '']);
+  });
+  const ws3 = XLSX.utils.aoa_to_sheet(adminOnlyData);
+  XLSX.utils.book_append_sheet(wb, ws3, "Միայն Ադմինկա");
+
+  XLSX.writeFile(wb, filename);
+};
