@@ -1,5 +1,17 @@
 import * as XLSX from 'xlsx';
 
+export const transliterateArmToLat = (str) => {
+  if (!str) return '';
+  const map = {
+    'ա': 'a', 'բ': 'b', 'գ': 'g', 'դ': 'd', 'ե': 'e', 'զ': 'z', 'է': 'e', 'ը': 'e',
+    'թ': 't', 'ժ': 'zh', 'ի': 'i', 'լ': 'l', 'խ': 'kh', 'ծ': 'ts', 'կ': 'k', 'հ': 'h',
+    'ձ': 'dz', 'ղ': 'gh', 'ճ': 'ch', 'մ': 'm', 'յ': 'y', 'ն': 'n', 'շ': 'sh', 'ո': 'o',
+    'չ': 'ch', 'պ': 'p', 'ջ': 'j', 'ռ': 'r', 'ս': 's', 'վ': 'v', 'տ': 't', 'ր': 'r',
+    'ց': 'ts', 'ւ': 'v', 'փ': 'p', 'ք': 'k', 'օ': 'o', 'ֆ': 'f', 'և': 'ev'
+  };
+  return str.split('').map(char => map[char] || char).join('');
+};
+
 // Utility to clean strings (names)
 export const cleanString = (str) => {
   if (str === undefined || str === null) return '';
@@ -21,6 +33,21 @@ export const cleanAmount = (amountStr) => {
     return parseInt(match.join(''), 10);
   }
   return 0;
+};
+
+// Utility to handle Excel serial dates
+export const formatExcelDate = (dateVal) => {
+  if (!dateVal) return '';
+  if (typeof dateVal === 'number') {
+    const d = new Date(Math.round((dateVal - 25569) * 86400 * 1000));
+    if (!isNaN(d.getTime())) {
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      const year = d.getFullYear();
+      return `${month}/${day}/${year}`; 
+    }
+  }
+  return String(dateVal);
 };
 
 // Parse Excel file and return JSON
@@ -47,7 +74,8 @@ export const parseExcelFile = (file, asArray = false) => {
 };
 
 // Compare the two lists
-export const compareData = (transfersRaw, payouts) => {
+export const compareData = (transfersRaw, payouts, options = {}) => {
+  const { ignoreName = false, useTransliteration = false } = options;
   const matches = [];
   const missingInPayouts = []; 
   const missingInTransfers = []; 
@@ -62,7 +90,7 @@ export const compareData = (transfersRaw, payouts) => {
     const rawName = row[0] || '';
     const rawAcc = row[1] || '';
     const rawAmount = row[2] || '';
-    const rawDate = row[3] || '';
+    const rawDate = formatExcelDate(row[3]);
 
     return {
       original: row,
@@ -78,7 +106,7 @@ export const compareData = (transfersRaw, payouts) => {
   const pData = payouts
     .filter(p => p['Status'] === 'Payed' && p['Region'] !== 'Georgia')
     .map(p => {
-      const rawModifyDate = p['Modify Date'] || '';
+      const rawModifyDate = formatExcelDate(p['Modify Date']);
       const modifyDay = rawModifyDate.split(' ')[0] || '';
       
       return {
@@ -100,7 +128,13 @@ export const compareData = (transfersRaw, payouts) => {
   // We'll use Name+Account as the group key.
   // If one of them is missing, we use whatever is available to form the key.
   
-  const getGroupKey = (name, account) => `${name}___${account}`;
+  const getGroupKey = (name, account) => {
+    if (ignoreName && account === '') return `EMPTY_ACC_${Math.random()}`; // Do not group empty accounts if ignoring name
+    let finalName = name;
+    if (useTransliteration) finalName = transliterateArmToLat(name);
+    if (ignoreName) finalName = 'IGNORED';
+    return `${finalName}___${account}`;
+  };
   
   const groups = new Map();
 

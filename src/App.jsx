@@ -77,6 +77,8 @@ export default function App() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [ignoreName, setIgnoreName] = useState(false);
+  const [useTransliteration, setUseTransliteration] = useState(false);
 
   const handleProcess = async () => {
     if (!transfersFile || !payoutsFile) return;
@@ -84,7 +86,7 @@ export default function App() {
     try {
       const tData = await parseExcelFile(transfersFile, true);
       const pData = await parseExcelFile(payoutsFile, false);
-      const res = compareData(tData, pData);
+      const res = compareData(tData, pData, { ignoreName, useTransliteration });
       setResults(res);
       setStartDate('');
       setEndDate('');
@@ -242,6 +244,17 @@ export default function App() {
           onDrop={(f) => { setPayoutsFile(f); setResults(null); }}
           iconColor="var(--warning-color)"
         />
+      </div>
+
+      <div style={{ display: 'flex', gap: '2rem', justifyContent: 'center', marginBottom: '2rem', flexWrap: 'wrap' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: 'var(--text-secondary)' }}>
+          <input type="checkbox" checked={useTransliteration} onChange={(e) => { setUseTransliteration(e.target.checked); setResults(null); }} />
+          Խելացի տառադարձում (Arm → Lat)
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: 'var(--text-secondary)' }}>
+          <input type="checkbox" checked={ignoreName} onChange={(e) => { setIgnoreName(e.target.checked); setResults(null); }} />
+          Անտեսել Անունը (Ստուգել միայն հաշվեհամարով և գումարով)
+        </label>
       </div>
 
       {!results && (
