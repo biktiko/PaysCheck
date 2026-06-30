@@ -2,14 +2,23 @@ import * as XLSX from 'xlsx';
 
 export const transliterateArmToLat = (str) => {
   if (!str) return '';
+  let s = str.toLowerCase();
+  
+  // Fix multi-character vowels and common alternative transliterations
+  s = s.replace(/ու/g, 'u');
+  s = s.replace(/և/g, 'ev');
+  
+  // Optional: Normalize some common Latin variations if needed
+  // s = s.replace(/kh/g, 'x'); // Uncomment if people mix x and kh
+
   const map = {
     'ա': 'a', 'բ': 'b', 'գ': 'g', 'դ': 'd', 'ե': 'e', 'զ': 'z', 'է': 'e', 'ը': 'e',
     'թ': 't', 'ժ': 'zh', 'ի': 'i', 'լ': 'l', 'խ': 'kh', 'ծ': 'ts', 'կ': 'k', 'հ': 'h',
     'ձ': 'dz', 'ղ': 'gh', 'ճ': 'ch', 'մ': 'm', 'յ': 'y', 'ն': 'n', 'շ': 'sh', 'ո': 'o',
     'չ': 'ch', 'պ': 'p', 'ջ': 'j', 'ռ': 'r', 'ս': 's', 'վ': 'v', 'տ': 't', 'ր': 'r',
-    'ց': 'ts', 'ւ': 'v', 'փ': 'p', 'ք': 'k', 'օ': 'o', 'ֆ': 'f', 'և': 'ev'
+    'ց': 'ts', 'ւ': 'v', 'փ': 'p', 'ք': 'k', 'օ': 'o', 'ֆ': 'f'
   };
-  return str.split('').map(char => map[char] || char).join('');
+  return s.split('').map(char => map[char] || char).join('');
 };
 
 // Utility to clean strings (names)
