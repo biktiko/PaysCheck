@@ -71,7 +71,9 @@ function StatCard({ title, value, icon: Icon, type }) {
 export default function App() {
   const [transfersFile, setTransfersFile] = useState(null);
   const [payoutsFile, setPayoutsFile] = useState(null);
-  const [results, setResults] = useState(null);
+  const [rawTData, setRawTData] = useState(null);
+  const [rawPData, setRawPData] = useState(null);
+  const [hasProcessed, setHasProcessed] = useState(false);
   const [activeTab, setActiveTab] = useState('matches');
   const [searchTerm, setSearchTerm] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -79,6 +81,7 @@ export default function App() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [ignoreName, setIgnoreName] = useState(false);
   const [useTransliteration, setUseTransliteration] = useState(false);
+  const [selectedStatuses, setSelectedStatuses] = useState([]);
 
   const handleProcess = async () => {
     if (!transfersFile || !payoutsFile) return;
@@ -86,8 +89,16 @@ export default function App() {
     try {
       const tData = await parseExcelFile(transfersFile, true);
       const pData = await parseExcelFile(payoutsFile, false);
-      const res = compareData(tData, pData, { ignoreName, useTransliteration });
-      setResults(res);
+      
+      const statuses = new Set();
+      pData.forEach(p => {
+        if (p['Region'] !== 'Georgia' && p['Status']) statuses.add(p['Status']);
+      });
+      setSelectedStatuses(Array.from(statuses).sort());
+
+      setRawTData(tData);
+      setRawPData(pData);
+      setHasProcessed(true);
       setStartDate('');
       setEndDate('');
     } catch (err) {
@@ -111,6 +122,26 @@ export default function App() {
 
     return d >= start && d <= end;
   };
+
+  const availableStatuses = React.useMemo(() => {
+    if (!rawPData) return [];
+    const statuses = new Set();
+    rawPData.forEach(p => {
+      if (p['Region'] !== 'Georgia' && p['Status']) statuses.add(p['Status']);
+    });
+    return Array.from(statuses).sort();
+  }, [rawPData]);
+
+  const results = React.useMemo(() => {
+    if (!rawTData || !rawPData || !hasProcessed) return null;
+    const filteredPData = rawPData.filter(p => {
+      if (p['Region'] === 'Georgia') return false;
+      const st = p['Status'];
+      if (!st) return false;
+      return selectedStatuses.includes(st);
+    });
+    return compareData(rawTData, filteredPData, { ignoreName, useTransliteration });
+  }, [rawTData, rawPData, hasProcessed, selectedStatuses, ignoreName, useTransliteration]);
 
   let filteredResults = null;
   if (results) {
@@ -235,29 +266,29 @@ export default function App() {
         <Dropzone 
           label="Transfers (Ֆինանսներ)" 
           file={transfersFile} 
-          onDrop={(f) => { setTransfersFile(f); setResults(null); }} 
+          onDrop={(f) => { setTransfersFile(f); setHasProcessed(false); }} 
           iconColor="var(--accent-color)"
         />
         <Dropzone 
           label="Payouts (Ադմինկա)" 
           file={payoutsFile} 
-          onDrop={(f) => { setPayoutsFile(f); setResults(null); }}
+          onDrop={(f) => { setPayoutsFile(f); setHasProcessed(false); }}
           iconColor="var(--warning-color)"
         />
       </div>
 
       <div style={{ display: 'flex', gap: '2rem', justifyContent: 'center', marginBottom: '2rem', flexWrap: 'wrap' }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: 'var(--text-secondary)' }}>
-          <input type="checkbox" checked={useTransliteration} onChange={(e) => { setUseTransliteration(e.target.checked); setResults(null); }} />
+          <input type="checkbox" checked={useTransliteration} onChange={(e) => { setUseTransliteration(e.target.checked); }} />
           Խելացի տառադարձում (Arm → Lat)
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: 'var(--text-secondary)' }}>
-          <input type="checkbox" checked={ignoreName} onChange={(e) => { setIgnoreName(e.target.checked); setResults(null); }} />
+          <input type="checkbox" checked={ignoreName} onChange={(e) => { setIgnoreName(e.target.checked); }} />
           Անտեսել Անունը (Ստուգել միայն հաշվեհամարով և գումարով)
         </label>
       </div>
 
-      {!results && (
+      {!hasProcessed && (
         <div style={{ textAlign: 'center', marginBottom: '3rem' }}>
           <button 
             className="btn btn-primary" 
@@ -308,6 +339,29 @@ export default function App() {
                     style={{ padding: '0.4rem 0.5rem', borderRadius: '8px', border: '1px solid var(--glass-border)', background: 'rgba(255,255,255,0.8)', outline: 'none' }}
                   />
                 </div>
+                
+                {availableStatuses.length > 0 && (
+                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', borderLeft: '1px solid var(--glass-border)', paddingLeft: '1rem' }}>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Ստատուս:</span>
+                    {availableStatuses.map(st => (
+                      <label key={st} style={{ fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.2rem', cursor: 'pointer' }}>
+                        <input 
+                          type="checkbox" 
+                          checked={selectedStatuses.includes(st)} 
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedStatuses([...selectedStatuses, st]);
+                            } else {
+                              setSelectedStatuses(selectedStatuses.filter(s => s !== st));
+                            }
+                          }} 
+                        />
+                        {st}
+                      </label>
+                    ))}
+                  </div>
+                )}
+
                 <div style={{ position: 'relative' }}>
                   <Search size={18} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
                   <input 

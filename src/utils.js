@@ -27,16 +27,17 @@ export const cleanString = (str) => {
   return String(str).trim().toLowerCase();
 };
 
-// Utility to clean bank accounts (remove spaces, dashes)
+// Utility to clean bank accounts (remove spaces, dashes, and trailing zeros)
 export const cleanAccount = (acc) => {
   if (acc === undefined || acc === null) return '';
-  return String(acc).replace(/[\s-]/g, '').trim();
+  return String(acc).replace(/[\s-]/g, '').replace(/0+$/, '').trim();
 };
 
 // Utility to clean amounts (extract digits)
 export const cleanAmount = (amountStr) => {
   if (amountStr === undefined || amountStr === null) return 0;
-  let s = String(amountStr).replace(/,\d{2}$/, ''); // Remove decimal ,00 if exists
+  // Remove decimal part like .00 or ,00 or .5 at the end
+  let s = String(amountStr).replace(/[.,]\d{1,2}$/, ''); 
   const match = s.match(/\d+/g);
   if (match) {
     return parseInt(match.join(''), 10);
@@ -113,7 +114,7 @@ export const compareData = (transfersRaw, payouts, options = {}) => {
   }).filter(t => t.name !== '' || t.account !== ''); // Ignore completely empty rows
 
   const pData = payouts
-    .filter(p => p['Status'] === 'Payed' && p['Region'] !== 'Georgia')
+    .filter(p => p['Region'] !== 'Georgia')
     .map(p => {
       const rawModifyDate = formatExcelDate(p['Modify Date']);
       const modifyDay = rawModifyDate.split(' ')[0] || '';
