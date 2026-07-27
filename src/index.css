@@ -267,3 +267,23 @@ tr:hover td {
   color: var(--accent-color);
   border-bottom-color: var(--accent-color);
 }
+
+.stat-value.info { color: #8b5cf6; }
+
+.missing-cell {
+  background-color: rgba(254, 226, 226, 0.5) !important;
+  color: #991b1b;
+  text-align: center;
+  font-weight: 500;
+}
+
+.wide-table {
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.wide-table th {
+  white-space: nowrap;
+  z-index: 10;
+}
+

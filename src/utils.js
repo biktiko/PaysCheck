@@ -220,3 +220,149 @@ export const exportToExcel = (results, filename = 'payscheck_results.xlsx') => {
 
   XLSX.writeFile(wb, filename);
 };
+
+// Function for statement parsing
+export const parseStatementRecipient = (recipientStr) => {
+  if (!recipientStr) return { account: '', name: '' };
+  const str = String(recipientStr);
+  const accountMatch = str.match(/\d{15,16}/);
+  const account = accountMatch ? accountMatch[0] : '';
+  
+  let name = str;
+  if (account) {
+    name = name.replace(account, '');
+  }
+  name = name.replace(/ստացող/gi, '').trim();
+  
+  return { account, name };
+};
+
+export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options = {}) => {
+  const { ignoreName = false, useTransliteration = false } = options;
+  const matches = [];
+
+  const getGroupKey = (acc, name, amount) => {
+    let finalAcc = cleanAccount(acc);
+    if (ignoreName && !finalAcc) return `EMPTY_ACC_${Math.random()}`;
+    let finalName = cleanString(name);
+    if (useTransliteration) finalName = transliterateArmToLat(finalName);
+    if (ignoreName) finalName = 'IGNORED';
+    
+    if (finalAcc) {
+      return `ACC_${finalAcc}_${amount}`;
+    }
+    return `NAME_${finalName}_${amount}`;
+  };
+
+  const groups = new Map();
+
+  // 1. Finance
+  const transfers = transfersRaw.slice(1);
+  const tData = transfers.map(row => {
+    const rawName = row[0] || '';
+    const rawAcc = row[1] || '';
+    const rawAmount = row[2] || '';
+    return {
+      type: 'fin',
+      rawName, name: cleanString(rawName),
+      rawAcc, account: cleanAccount(rawAcc),
+      rawAmount, amount: cleanAmount(rawAmount),
+      rawDate: formatExcelDate(row[3])
+    };
+  }).filter(t => t.name !== '' || t.account !== '');
+
+  // 2. Statement (assuming Col 0 = Amount, Col 1 = Recipient)
+  const statements = statementRaw.slice(1);
+  const sData = statements.map(row => {
+    const rawAmount = row[0] || '';
+    const rawRecipient = row[1] || '';
+    const { account: rawAcc, name: rawName } = parseStatementRecipient(rawRecipient);
+    
+    return {
+      type: 'stat',
+      rawRecipient,
+      rawName, name: cleanString(rawName),
+      rawAcc, account: cleanAccount(rawAcc),
+      rawAmount, amount: cleanAmount(rawAmount)
+    };
+  }).filter(s => s.name !== '' || s.account !== '');
+
+  // 3. Admin
+  const pData = payouts
+    .filter(p => p['Region'] !== 'Georgia')
+    .map(p => {
+      const rawModifyDate = formatExcelDate(p['Modify Date']);
+      const modifyDay = rawModifyDate.split(' ')[0] || '';
+      return {
+        type: 'adm',
+        rawName: p['Winner Full Name'] || '', name: cleanString(p['Winner Full Name']),
+        rawAcc: p['Bank Account (IBAN)'] || '', account: cleanAccount(p['Bank Account (IBAN)']),
+        rawAmount: p['Prize Name'] || '', amount: cleanAmount(p['Prize Name']),
+        status: p['Status'],
+        rawModifyDate, modifyDay
+      };
+    }).filter(p => p.name !== '' || p.account !== '');
+
+  tData.forEach(t => {
+    const key = getGroupKey(t.rawAcc, t.rawName, t.amount);
+    if (!groups.has(key)) groups.set(key, { fin: [], stat: [], adm: [] });
+    groups.get(key).fin.push(t);
+  });
+
+  sData.forEach(s => {
+    const key = getGroupKey(s.rawAcc, s.rawName, s.amount);
+    if (!groups.has(key)) groups.set(key, { fin: [], stat: [], adm: [] });
+    groups.get(key).stat.push(s);
+  });
+
+  pData.forEach(a => {
+    const key = getGroupKey(a.rawAcc, a.rawName, a.amount);
+    if (!groups.has(key)) groups.set(key, { fin: [], stat: [], adm: [] });
+    groups.get(key).adm.push(a);
+  });
+
+  groups.forEach((group, key) => {
+    const maxLen = Math.max(group.fin.length, group.stat.length, group.adm.length);
+    for (let i = 0; i < maxLen; i++) {
+      matches.push({
+        fin: group.fin[i] || null,
+        stat: group.stat[i] || null,
+        adm: group.adm[i] || null
+      });
+    }
+  });
+
+  return { matches };
+};
+
+export const exportToExcel3Mode = (results, filename = 'payscheck_triple_sync.xlsx') => {
+  const wb = XLSX.utils.book_new();
+  const headers = [
+    'Անուն (Ֆինանսներ)', 'Հաշվեհամար (Ֆինանսներ)', 'Գումար (Ֆինանսներ)', 'Ամսաթիվ (Ֆինանսներ)',
+    'Գումար (Քաղվածք)', 'Ստացող (Քաղվածք)',
+    'Կարգավիճակ (Ադմինկա)', 'Անուն (Ադմինկա)', 'Հաշվեհամար (Ադմինկա)', 'Գումար (Ադմինկա)', 'Ամսաթիվ (Ադմինկա)'
+  ];
+
+  const data = [headers];
+  results.matches.forEach(m => {
+    data.push([
+      m.fin ? m.fin.rawName : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      m.fin ? m.fin.rawAcc : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      m.fin ? m.fin.rawAmount : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      m.fin ? m.fin.rawDate : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      
+      m.stat ? m.stat.rawAmount : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      m.stat ? m.stat.rawRecipient : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      
+      m.adm ? m.adm.status : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      m.adm ? m.adm.rawName : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      m.adm ? m.adm.rawAcc : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      m.adm ? m.adm.rawAmount : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+      m.adm ? m.adm.rawModifyDate : 'ԲԱՑԱԿԱՅՈՒՄ Է'
+    ]);
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  XLSX.utils.book_append_sheet(wb, ws, "Եռակի Ստուգում");
+  XLSX.writeFile(wb, filename);
+};

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { UploadCloud, FileText, CheckCircle, XCircle, HelpCircle, Download, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { parseExcelFile, compareData, exportToExcel } from './utils';
+import { parseExcelFile, compareData, exportToExcel, compareThreeFiles, exportToExcel3Mode } from './utils';
 
 function Dropzone({ label, onDrop, file, iconColor }) {
   const [active, setActive] = useState(false);
@@ -69,12 +69,18 @@ function StatCard({ title, value, icon: Icon, type }) {
 }
 
 export default function App() {
+  const [appMode, setAppMode] = useState('main'); // 'main' or 'sync3'
   const [transfersFile, setTransfersFile] = useState(null);
   const [payoutsFile, setPayoutsFile] = useState(null);
+  const [statementFile, setStatementFile] = useState(null);
+  
   const [rawTData, setRawTData] = useState(null);
   const [rawPData, setRawPData] = useState(null);
+  const [rawSData, setRawSData] = useState(null);
+  
   const [hasProcessed, setHasProcessed] = useState(false);
   const [activeTab, setActiveTab] = useState('matches');
+  const [activeTab3, setActiveTab3] = useState('table');
   const [searchTerm, setSearchTerm] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -84,28 +90,55 @@ export default function App() {
   const [selectedStatuses, setSelectedStatuses] = useState([]);
 
   const handleProcess = async () => {
-    if (!transfersFile || !payoutsFile) return;
-    setIsProcessing(true);
-    try {
-      const tData = await parseExcelFile(transfersFile, true);
-      const pData = await parseExcelFile(payoutsFile, false);
-      
-      const statuses = new Set();
-      pData.forEach(p => {
-        if (p['Region'] !== 'Georgia' && p['Status']) statuses.add(p['Status']);
-      });
-      setSelectedStatuses(Array.from(statuses).sort());
+    if (appMode === 'main') {
+      if (!transfersFile || !payoutsFile) return;
+      setIsProcessing(true);
+      try {
+        const tData = await parseExcelFile(transfersFile, true);
+        const pData = await parseExcelFile(payoutsFile, false);
+        
+        const statuses = new Set();
+        pData.forEach(p => {
+          if (p['Region'] !== 'Georgia' && p['Status']) statuses.add(p['Status']);
+        });
+        setSelectedStatuses(Array.from(statuses).sort());
 
-      setRawTData(tData);
-      setRawPData(pData);
-      setHasProcessed(true);
-      setStartDate('');
-      setEndDate('');
-    } catch (err) {
-      alert("Ֆայլերը կարդալիս սխալ առաջացավ: Համոզվեք, որ դրանք ճիշտ Excel ֆայլեր են:");
-      console.error(err);
+        setRawTData(tData);
+        setRawPData(pData);
+        setHasProcessed(true);
+        setStartDate('');
+        setEndDate('');
+      } catch (err) {
+        alert("Ֆայլերը կարդալիս սխալ առաջացավ: Համոզվեք, որ դրանք ճիշտ Excel ֆայլեր են:");
+        console.error(err);
+      }
+      setIsProcessing(false);
+    } else {
+      if (!transfersFile || !statementFile || !payoutsFile) return;
+      setIsProcessing(true);
+      try {
+        const tData = await parseExcelFile(transfersFile, true);
+        const sData = await parseExcelFile(statementFile, true);
+        const pData = await parseExcelFile(payoutsFile, false);
+        
+        const statuses = new Set();
+        pData.forEach(p => {
+          if (p['Region'] !== 'Georgia' && p['Status']) statuses.add(p['Status']);
+        });
+        setSelectedStatuses(Array.from(statuses).sort());
+
+        setRawTData(tData);
+        setRawSData(sData);
+        setRawPData(pData);
+        setHasProcessed(true);
+        setStartDate('');
+        setEndDate('');
+      } catch (err) {
+        alert("Ֆայլերը կարդալիս սխալ առաջացավ: Համոզվեք, որ դրանք ճիշտ Excel ֆայլեր են:");
+        console.error(err);
+      }
+      setIsProcessing(false);
     }
-    setIsProcessing(false);
   };
 
   const isInRange = (dateStr) => {
@@ -132,8 +165,9 @@ export default function App() {
     return Array.from(statuses).sort();
   }, [rawPData]);
 
+  // Main mode results
   const results = React.useMemo(() => {
-    if (!rawTData || !rawPData || !hasProcessed) return null;
+    if (appMode !== 'main' || !rawTData || !rawPData || !hasProcessed) return null;
     const filteredPData = rawPData.filter(p => {
       if (p['Region'] === 'Georgia') return false;
       const st = p['Status'];
@@ -141,7 +175,19 @@ export default function App() {
       return selectedStatuses.includes(st);
     });
     return compareData(rawTData, filteredPData, { ignoreName, useTransliteration });
-  }, [rawTData, rawPData, hasProcessed, selectedStatuses, ignoreName, useTransliteration]);
+  }, [appMode, rawTData, rawPData, hasProcessed, selectedStatuses, ignoreName, useTransliteration]);
+
+  // Triple mode results
+  const results3Mode = React.useMemo(() => {
+    if (appMode !== 'sync3' || !rawTData || !rawSData || !rawPData || !hasProcessed) return null;
+    const filteredPData = rawPData.filter(p => {
+      if (p['Region'] === 'Georgia') return false;
+      const st = p['Status'];
+      if (!st) return false;
+      return selectedStatuses.includes(st);
+    });
+    return compareThreeFiles(rawTData, rawSData, filteredPData, { ignoreName, useTransliteration });
+  }, [appMode, rawTData, rawSData, rawPData, hasProcessed, selectedStatuses, ignoreName, useTransliteration]);
 
   let filteredResults = null;
   if (results) {
@@ -149,6 +195,16 @@ export default function App() {
       matches: results.matches.filter(m => isInRange(m.payout.modifyDay)),
       missingInPayouts: results.missingInPayouts.filter(t => isInRange(t.rawDate)),
       missingInTransfers: results.missingInTransfers.filter(p => isInRange(p.modifyDay)),
+    };
+  }
+
+  let filtered3ModeResults = null;
+  if (results3Mode) {
+    filtered3ModeResults = {
+      matches: results3Mode.matches.filter(m => {
+        const dateToCheck = (m.adm && m.adm.modifyDay) ? m.adm.modifyDay : (m.fin ? m.fin.rawDate : null);
+        return isInRange(dateToCheck);
+      })
     };
   }
 
@@ -255,11 +311,124 @@ export default function App() {
     );
   };
 
+  const renderTable3Mode = () => {
+    if (!filtered3ModeResults) return null;
+
+    let dataToRender = filtered3ModeResults.matches;
+    
+    if (searchTerm) {
+      const lowerSearch = searchTerm.toLowerCase();
+      dataToRender = dataToRender.filter(m => {
+        const fName = (m.fin?.rawName || '').toLowerCase();
+        const aName = (m.adm?.rawName || '').toLowerCase();
+        const sName = (m.stat?.rawName || '').toLowerCase();
+        const fAcc = (m.fin?.rawAcc || '').toLowerCase();
+        const aAcc = (m.adm?.rawAcc || '').toLowerCase();
+        return fName.includes(lowerSearch) || aName.includes(lowerSearch) || sName.includes(lowerSearch) || fAcc.includes(lowerSearch) || aAcc.includes(lowerSearch);
+      });
+    }
+
+    if (dataToRender.length === 0) {
+      return (
+        <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+          Տվյալներ չեն գտնվել
+        </div>
+      );
+    }
+
+    return (
+      <div className="table-container wide-table">
+        <table>
+          <thead>
+            <tr>
+              <th>Անուն (Ֆինանսներ)</th>
+              <th>Հաշվեհամար (Ֆինանսներ)</th>
+              <th>Գումար (Ֆինանսներ)</th>
+              <th>Ամսաթիվ (Ֆինանսներ)</th>
+              
+              <th>Գումար (Քաղվածք)</th>
+              <th>Ստացող (Քաղվածք)</th>
+              
+              <th>Կարգավիճակ (Ադմինկա)</th>
+              <th>Անուն (Ադմինկա)</th>
+              <th>Հաշվեհամար (Ադմինկա)</th>
+              <th>Գումար (Ադմինկա)</th>
+              <th>Ամսաթիվ (Ադմինկա)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {dataToRender.map((m, i) => {
+              return (
+                <tr key={i}>
+                  <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawName : '-'}</td>
+                  <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawAcc : '-'}</td>
+                  <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawAmount : '-'}</td>
+                  <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawDate : '-'}</td>
+                  
+                  <td className={!m.stat ? 'missing-cell' : ''}>{m.stat ? m.stat.rawAmount : '-'}</td>
+                  <td className={!m.stat ? 'missing-cell' : ''}>{m.stat ? m.stat.rawRecipient : '-'}</td>
+                  
+                  <td className={!m.adm ? 'missing-cell' : ''}>
+                    {m.adm ? (
+                      <span className={`badge ${m.adm.status === 'Payed' ? 'badge-success' : 'badge-warning'}`}>
+                        {m.adm.status || 'N/A'}
+                      </span>
+                    ) : '-'}
+                  </td>
+                  <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawName : '-'}</td>
+                  <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawAcc : '-'}</td>
+                  <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawAmount : '-'}</td>
+                  <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawModifyDate : '-'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  const renderStats3Mode = () => {
+    if (!filtered3ModeResults) return null;
+    const total = filtered3ModeResults.matches.length;
+    const allThree = filtered3ModeResults.matches.filter(m => m.fin && m.stat && m.adm).length;
+    const missingFin = filtered3ModeResults.matches.filter(m => !m.fin).length;
+    const missingStat = filtered3ModeResults.matches.filter(m => !m.stat).length;
+    const missingAdm = filtered3ModeResults.matches.filter(m => !m.adm).length;
+
+    return (
+      <div className="dashboard-grid">
+        <StatCard title="Ընդհանուր տողեր" value={total} icon={FileText} type="info" />
+        <StatCard title="Համընկնում բոլորում" value={allThree} icon={CheckCircle} type="success" />
+        <StatCard title="Բացակայում է Ֆինանսներում" value={missingFin} icon={HelpCircle} type="missing" />
+        <StatCard title="Բացակայում է Քաղվածքում" value={missingStat} icon={HelpCircle} type="missing" />
+        <StatCard title="Բացակայում է Ադմինկայում" value={missingAdm} icon={XCircle} type="error" />
+      </div>
+    );
+  };
+
   return (
     <div className="container">
       <div className="header">
         <h1>Վճարումների Ստուգում</h1>
-        <p>Ներբեռնեք ֆինանսների հաշվետվությունը (Transfers) և ադմինիստրատիվ համակարգի արտահանումը (Payouts)</p>
+        <p>Ներբեռնեք ֆայլերը համեմատելու համար</p>
+      </div>
+      
+      <div className="mode-switcher" style={{ display: 'flex', justifyContent: 'center', gap: '1rem', marginBottom: '2rem' }}>
+        <button 
+          className={`btn ${appMode === 'main' ? 'btn-primary' : ''}`}
+          style={{ background: appMode === 'main' ? 'var(--accent-color)' : 'rgba(255,255,255,0.5)', color: appMode === 'main' ? '#fff' : 'var(--text-color)', border: 'none', boxShadow: appMode === 'main' ? '0 4px 12px rgba(108, 92, 231, 0.4)' : 'none' }}
+          onClick={() => { setAppMode('main'); setHasProcessed(false); }}
+        >
+          Հիմնական ռեժիմ (2 ֆայլ)
+        </button>
+        <button 
+          className={`btn ${appMode === 'sync3' ? 'btn-primary' : ''}`}
+          style={{ background: appMode === 'sync3' ? 'var(--accent-color)' : 'rgba(255,255,255,0.5)', color: appMode === 'sync3' ? '#fff' : 'var(--text-color)', border: 'none', boxShadow: appMode === 'sync3' ? '0 4px 12px rgba(108, 92, 231, 0.4)' : 'none' }}
+          onClick={() => { setAppMode('sync3'); setHasProcessed(false); }}
+        >
+          Եռակի ստուգում (3 ֆայլ)
+        </button>
       </div>
 
       <div className="dropzone-container">
@@ -269,6 +438,14 @@ export default function App() {
           onDrop={(f) => { setTransfersFile(f); setHasProcessed(false); }} 
           iconColor="var(--accent-color)"
         />
+        {appMode === 'sync3' && (
+          <Dropzone 
+            label="Statement (Քաղվածք)" 
+            file={statementFile} 
+            onDrop={(f) => { setStatementFile(f); setHasProcessed(false); }}
+            iconColor="#9b59b6"
+          />
+        )}
         <Dropzone 
           label="Payouts (Ադմինկա)" 
           file={payoutsFile} 
@@ -293,34 +470,50 @@ export default function App() {
           <button 
             className="btn btn-primary" 
             onClick={handleProcess}
-            disabled={!transfersFile || !payoutsFile || isProcessing}
+            disabled={
+              isProcessing || 
+              (appMode === 'main' && (!transfersFile || !payoutsFile)) ||
+              (appMode === 'sync3' && (!transfersFile || !statementFile || !payoutsFile))
+            }
           >
             {isProcessing ? "Մշակվում է..." : "Սկսել ստուգումը"}
           </button>
         </div>
       )}
 
-      {filteredResults && (
+      {hasProcessed && (appMode === 'main' ? filteredResults : filtered3ModeResults) && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-          <div className="dashboard-grid">
-            <StatCard title="Համընկնումներ" value={filteredResults.matches.length} icon={CheckCircle} type="success" />
-            <StatCard title="Բացակայում է ադմինկայում" value={filteredResults.missingInPayouts.length} icon={XCircle} type="error" />
-            <StatCard title="Բացակայում է ֆինանսներում" value={filteredResults.missingInTransfers.length} icon={HelpCircle} type="missing" />
-          </div>
+          {appMode === 'main' && (
+            <div className="dashboard-grid">
+              <StatCard title="Համընկնումներ" value={filteredResults.matches.length} icon={CheckCircle} type="success" />
+              <StatCard title="Բացակայում է ադմինկայում" value={filteredResults.missingInPayouts.length} icon={XCircle} type="error" />
+              <StatCard title="Բացակայում է ֆինանսներում" value={filteredResults.missingInTransfers.length} icon={HelpCircle} type="missing" />
+            </div>
+          )}
+
+
 
           <div className="glass-panel" style={{ padding: '2rem', overflow: 'hidden' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-              <div className="tabs">
-                <button className={`tab ${activeTab === 'matches' ? 'active' : ''}`} onClick={() => setActiveTab('matches')}>
-                  Համընկնումներ
-                </button>
-                <button className={`tab ${activeTab === 'missingAdmin' ? 'active' : ''}`} onClick={() => setActiveTab('missingAdmin')}>
-                  Միայն Ֆինանսներ
-                </button>
-                <button className={`tab ${activeTab === 'missingTransfers' ? 'active' : ''}`} onClick={() => setActiveTab('missingTransfers')}>
-                  Միայն Ադմինկա
-                </button>
-              </div>
+              
+              {appMode === 'main' ? (
+                <div className="tabs">
+                  <button className={`tab ${activeTab === 'matches' ? 'active' : ''}`} onClick={() => setActiveTab('matches')}>
+                    Համընկնումներ
+                  </button>
+                  <button className={`tab ${activeTab === 'missingAdmin' ? 'active' : ''}`} onClick={() => setActiveTab('missingAdmin')}>
+                    Միայն Ֆինանսներ
+                  </button>
+                  <button className={`tab ${activeTab === 'missingTransfers' ? 'active' : ''}`} onClick={() => setActiveTab('missingTransfers')}>
+                    Միայն Ադմինկա
+                  </button>
+                </div>
+              ) : (
+                <div className="tabs">
+                  <button className={`tab ${activeTab3 === 'table' ? 'active' : ''}`} onClick={() => setActiveTab3('table')}>Եռակի համեմատություն</button>
+                  <button className={`tab ${activeTab3 === 'stats' ? 'active' : ''}`} onClick={() => setActiveTab3('stats')}>Վիճակագրություն</button>
+                </div>
+              )}
               
               <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1.5rem' }}>
                 <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
@@ -372,21 +565,27 @@ export default function App() {
                     style={{ padding: '0.5rem 1rem 0.5rem 2.5rem', borderRadius: '8px', border: '1px solid var(--glass-border)', background: 'rgba(255,255,255,0.8)', outline: 'none' }}
                   />
                 </div>
-                <button className="btn btn-primary" onClick={() => exportToExcel(filteredResults)} style={{ margin: 0 }}>
-                  <Download size={18} /> Արտահանել տվյալները
+                <button className="btn btn-primary" onClick={() => {
+                  if (appMode === 'main') {
+                    exportToExcel(filteredResults);
+                  } else {
+                    exportToExcel3Mode(filtered3ModeResults);
+                  }
+                }} style={{ margin: 0 }}>
+                  <Download size={18} /> Արտահանել
                 </button>
               </div>
             </div>
 
             <AnimatePresence mode="wait">
               <motion.div 
-                key={activeTab}
+                key={appMode + (appMode === 'main' ? activeTab : activeTab3)}
                 initial={{ opacity: 0, x: 20 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -20 }}
                 transition={{ duration: 0.2 }}
               >
-                {renderTable()}
+                {appMode === 'main' ? renderTable() : (activeTab3 === 'stats' ? renderStats3Mode() : renderTable3Mode())}
               </motion.div>
             </AnimatePresence>
           </div>
