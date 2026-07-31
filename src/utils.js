@@ -30,7 +30,12 @@ export const cleanString = (str) => {
 // Utility to clean bank accounts (remove spaces, dashes, and trailing zeros)
 export const cleanAccount = (acc) => {
   if (acc === undefined || acc === null) return '';
-  return String(acc).replace(/[\s-]/g, '').replace(/0+$/, '').trim();
+  let str = String(acc).replace(/[\s-]/g, '').trim();
+  // Handle bank bug where 220... (15 digits) loses the second 2 and becomes 20... (14 digits)
+  if (str.length === 14 && str.startsWith('20')) {
+    str = '2' + str;
+  }
+  return str.replace(/0+$/, '');
 };
 
 // Utility to clean amounts (extract digits)
@@ -225,7 +230,7 @@ export const exportToExcel = (results, filename = 'payscheck_results.xlsx') => {
 export const parseStatementRecipient = (recipientStr) => {
   if (!recipientStr) return { account: '', name: '' };
   const str = String(recipientStr);
-  const accountMatch = str.match(/\d{15,16}/);
+  const accountMatch = str.match(/\d{12,22}/);
   const account = accountMatch ? accountMatch[0] : '';
   
   let name = str;
@@ -238,7 +243,13 @@ export const parseStatementRecipient = (recipientStr) => {
 };
 
 export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options = {}) => {
-  const { ignoreName = false, useTransliteration = false } = options;
+  const { 
+    ignoreName = false, 
+    useTransliteration = false,
+    includeFin = true,
+    includeStat = true,
+    includeAdm = true
+  } = options;
   const matches = [];
 
   const getGroupKey = (acc, name, amount) => {
@@ -256,36 +267,81 @@ export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options =
 
   const groups = new Map();
 
-  // 1. Finance
-  const transfers = transfersRaw.slice(1);
-  const tData = transfers.map(row => {
-    const rawName = row[0] || '';
-    const rawAcc = row[1] || '';
-    const rawAmount = row[2] || '';
-    return {
-      type: 'fin',
-      rawName, name: cleanString(rawName),
-      rawAcc, account: cleanAccount(rawAcc),
-      rawAmount, amount: cleanAmount(rawAmount),
-      rawDate: formatExcelDate(row[3])
-    };
-  }).filter(t => t.name !== '' || t.account !== '');
+  let isCombined = false;
+  if (transfersRaw && transfersRaw.length > 0 && !statementRaw) {
+    isCombined = true;
+  }
 
-  // 2. Statement (assuming Col 0 = Amount, Col 1 = Recipient)
-  const statements = statementRaw.slice(1);
-  const sData = statements.map(row => {
-    const rawAmount = row[0] || '';
-    const rawRecipient = row[1] || '';
-    const { account: rawAcc, name: rawName } = parseStatementRecipient(rawRecipient);
-    
-    return {
-      type: 'stat',
-      rawRecipient,
-      rawName, name: cleanString(rawName),
-      rawAcc, account: cleanAccount(rawAcc),
-      rawAmount, amount: cleanAmount(rawAmount)
-    };
-  }).filter(s => s.name !== '' || s.account !== '');
+  const tDataRaw = [];
+  const sDataRaw = [];
+  const transfers = transfersRaw && transfersRaw.length > 0 ? transfersRaw.slice(1) : [];
+
+  if (isCombined) {
+    transfers.forEach(row => {
+      const rawName = row[0] || '';
+      const rawAcc = row[1] || '';
+      const rawAmountFin = row[2] || '';
+      const rawDate = row[3] || '';
+      const rawAmountStat = row[4] || '';
+      const rawRecipient = row[5] || '';
+
+      const isFinEmpty = !rawName && !rawAcc && !rawAmountFin && !rawDate;
+      const isStatEmpty = !rawAmountStat && !rawRecipient;
+
+      if (!isFinEmpty) {
+        tDataRaw.push({
+          type: 'fin',
+          rawName, name: cleanString(rawName),
+          rawAcc, account: cleanAccount(rawAcc),
+          rawAmount: rawAmountFin, amount: cleanAmount(rawAmountFin),
+          rawDate: formatExcelDate(rawDate)
+        });
+      }
+
+      if (!isStatEmpty) {
+        const { account: sRawAcc, name: sRawName } = parseStatementRecipient(rawRecipient);
+        sDataRaw.push({
+          type: 'stat',
+          rawRecipient,
+          rawName: sRawName, name: cleanString(sRawName),
+          rawAcc: sRawAcc, account: cleanAccount(sRawAcc),
+          rawAmount: rawAmountStat, amount: cleanAmount(rawAmountStat)
+        });
+      }
+    });
+  } else {
+    transfers.forEach(row => {
+      const rawName = row[0] || '';
+      const rawAcc = row[1] || '';
+      const rawAmount = row[2] || '';
+      tDataRaw.push({
+        type: 'fin',
+        rawName, name: cleanString(rawName),
+        rawAcc, account: cleanAccount(rawAcc),
+        rawAmount, amount: cleanAmount(rawAmount),
+        rawDate: formatExcelDate(row[3])
+      });
+    });
+
+    if (statementRaw && statementRaw.length > 0) {
+      const statements = statementRaw.slice(1);
+      statements.forEach(row => {
+        const rawAmount = row[0] || '';
+        const rawRecipient = row[1] || '';
+        const { account: rawAcc, name: rawName } = parseStatementRecipient(rawRecipient);
+        sDataRaw.push({
+          type: 'stat',
+          rawRecipient,
+          rawName, name: cleanString(rawName),
+          rawAcc, account: cleanAccount(rawAcc),
+          rawAmount, amount: cleanAmount(rawAmount)
+        });
+      });
+    }
+  }
+
+  const tData = includeFin ? tDataRaw.filter(t => t.name !== '' || t.account !== '') : [];
+  const sData = includeStat ? sDataRaw.filter(s => s.name !== '' || s.account !== '') : [];
 
   // 3. Admin
   const pData = payouts
@@ -303,6 +359,8 @@ export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options =
       };
     }).filter(p => p.name !== '' || p.account !== '');
 
+  const finalPData = includeAdm ? pData : [];
+
   tData.forEach(t => {
     const key = getGroupKey(t.rawAcc, t.rawName, t.amount);
     if (!groups.has(key)) groups.set(key, { fin: [], stat: [], adm: [] });
@@ -315,7 +373,7 @@ export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options =
     groups.get(key).stat.push(s);
   });
 
-  pData.forEach(a => {
+  finalPData.forEach(a => {
     const key = getGroupKey(a.rawAcc, a.rawName, a.amount);
     if (!groups.has(key)) groups.set(key, { fin: [], stat: [], adm: [] });
     groups.get(key).adm.push(a);
@@ -335,34 +393,115 @@ export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options =
   return { matches };
 };
 
-export const exportToExcel3Mode = (results, filename = 'payscheck_triple_sync.xlsx') => {
+export const exportToExcel3Mode = (results, filename = 'payscheck_triple_sync.xlsx', options = {}) => {
+  const { includeFin = true, includeStat = true, includeAdm = true } = options;
   const wb = XLSX.utils.book_new();
-  const headers = [
-    'Անուն (Ֆինանսներ)', 'Հաշվեհամար (Ֆինանսներ)', 'Գումար (Ֆինանսներ)', 'Ամսաթիվ (Ֆինանսներ)',
-    'Գումար (Քաղվածք)', 'Ստացող (Քաղվածք)',
-    'Կարգավիճակ (Ադմինկա)', 'Անուն (Ադմինկա)', 'Հաշվեհամար (Ադմինկա)', 'Գումար (Ադմինկա)', 'Ամսաթիվ (Ադմինկա)'
-  ];
+  
+  const headers = [];
+  if (includeFin) {
+    headers.push('Անուն (Ֆինանսներ)', 'Հաշվեհամար (Ֆինանսներ)', 'Գումար (Ֆինանսներ)', 'Ամսաթիվ (Ֆինանսներ)');
+  }
+  if (includeStat) {
+    headers.push('Գումար (Քաղվածք)', 'Ստացող (Քաղվածք)');
+  }
+  if (includeAdm) {
+    headers.push('Կարգավիճակ (Ադմինկա)', 'Անուն (Ադմինկա)', 'Հաշվեհամար (Ադմինկա)', 'Գումար (Ադմինկա)', 'Ամսաթիվ (Ադմինկա)');
+  }
 
   const data = [headers];
   results.matches.forEach(m => {
-    data.push([
-      m.fin ? m.fin.rawName : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      m.fin ? m.fin.rawAcc : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      m.fin ? m.fin.rawAmount : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      m.fin ? m.fin.rawDate : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      
-      m.stat ? m.stat.rawAmount : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      m.stat ? m.stat.rawRecipient : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      
-      m.adm ? m.adm.status : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      m.adm ? m.adm.rawName : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      m.adm ? m.adm.rawAcc : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      m.adm ? m.adm.rawAmount : 'ԲԱՑԱԿԱՅՈՒՄ Է',
-      m.adm ? m.adm.rawModifyDate : 'ԲԱՑԱԿԱՅՈՒՄ Է'
-    ]);
+    const row = [];
+    if (includeFin) {
+      row.push(
+        m.fin ? m.fin.rawName : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+        m.fin ? m.fin.rawAcc : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+        m.fin ? m.fin.rawAmount : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+        m.fin ? m.fin.rawDate : 'ԲԱՑԱԿԱՅՈՒՄ Է'
+      );
+    }
+    if (includeStat) {
+      row.push(
+        m.stat ? m.stat.rawAmount : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+        m.stat ? m.stat.rawRecipient : 'ԲԱՑԱԿԱՅՈՒՄ Է'
+      );
+    }
+    if (includeAdm) {
+      row.push(
+        m.adm ? m.adm.status : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+        m.adm ? m.adm.rawName : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+        m.adm ? m.adm.rawAcc : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+        m.adm ? m.adm.rawAmount : 'ԲԱՑԱԿԱՅՈՒՄ Է',
+        m.adm ? m.adm.rawModifyDate : 'ԲԱՑԱԿԱՅՈՒՄ Է'
+      );
+    }
+    data.push(row);
   });
 
   const ws = XLSX.utils.aoa_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, "Եռակի Ստուգում");
+
+  // Generate second sheet (Summary of differences between Statement and Admin per person)
+  if (includeStat && includeAdm) {
+    const summary = {};
+    results.matches.forEach(m => {
+      // Find raw and cleaned name/account from available sources
+      const rawName = (m.adm && m.adm.rawName) || (m.fin && m.fin.rawName) || (m.stat && (m.stat.rawName || m.stat.rawRecipient)) || 'Անհայտ';
+      const rawAccount = (m.adm && m.adm.rawAcc) || (m.fin && m.fin.rawAcc) || (m.stat && m.stat.rawAcc) || 'Անհայտ';
+      
+      const cleanName = (m.adm && m.adm.name) || (m.fin && m.fin.name) || (m.stat && m.stat.name) || 'Անհայտ';
+      const cleanAcc = (m.adm && m.adm.account) || (m.fin && m.fin.account) || (m.stat && m.stat.account) || 'Անհայտ';
+      
+      const key = (cleanAcc && cleanAcc !== 'Անհայտ') ? cleanAcc : cleanName;
+
+      if (!summary[key]) {
+        summary[key] = {
+          name: rawName, 
+          account: rawAccount,
+          inStatNotAdmCount: 0,
+          inStatNotAdmSum: 0,
+          inAdmNotStatCount: 0,
+          inAdmNotStatSum: 0
+        };
+      }
+
+      if (m.stat && !m.adm) {
+        summary[key].inStatNotAdmCount += 1;
+        summary[key].inStatNotAdmSum += (m.stat.amount || 0);
+      }
+      if (m.adm && !m.stat) {
+        summary[key].inAdmNotStatCount += 1;
+        summary[key].inAdmNotStatSum += (m.adm.amount || 0);
+      }
+    });
+
+    const summaryHeaders = [
+      'Անուն',
+      'Հաշվեհամար',
+      'Կա Քաղվածքում, չկա Ադմինկայում (Քանակ)',
+      'Կա Քաղվածքում, չկա Ադմինկայում (Գումար)',
+      'Կա Ադմինկայում, չկա Քաղվածքում (Քանակ)',
+      'Կա Ադմինկայում, չկա Քաղվածքում (Գումար)'
+    ];
+    const summaryData = [summaryHeaders];
+
+    Object.values(summary).forEach(row => {
+      if (row.inStatNotAdmCount > 0 || row.inAdmNotStatCount > 0) {
+        summaryData.push([
+          row.name,
+          row.account,
+          row.inStatNotAdmCount,
+          row.inStatNotAdmSum,
+          row.inAdmNotStatCount,
+          row.inAdmNotStatSum
+        ]);
+      }
+    });
+
+    if (summaryData.length > 1) {
+      const ws2 = XLSX.utils.aoa_to_sheet(summaryData);
+      XLSX.utils.book_append_sheet(wb, ws2, "Տարբերությունների ամփոփում");
+    }
+  }
+
   XLSX.writeFile(wb, filename);
 };

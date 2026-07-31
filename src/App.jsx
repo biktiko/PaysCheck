@@ -56,14 +56,21 @@ function Dropzone({ label, onDrop, file, iconColor }) {
   );
 }
 
-function StatCard({ title, value, icon: Icon, type }) {
+function StatCard({ title, value, subValue, icon: Icon, type }) {
   return (
     <motion.div className="glass-panel stat-card" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span className="stat-title">{title}</span>
         <Icon size={24} className={`stat-value ${type}`} />
       </div>
-      <div className={`stat-value ${type}`}>{value}</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+        <div className={`stat-value ${type}`}>{value}</div>
+        {subValue && (
+          <div className={`stat-value ${type}`} style={{ fontSize: '1.2rem', opacity: 0.8 }}>
+            {subValue}
+          </div>
+        )}
+      </div>
     </motion.div>
   );
 }
@@ -88,6 +95,10 @@ export default function App() {
   const [ignoreName, setIgnoreName] = useState(false);
   const [useTransliteration, setUseTransliteration] = useState(false);
   const [selectedStatuses, setSelectedStatuses] = useState([]);
+
+  const [includeFin, setIncludeFin] = useState(true);
+  const [includeStat, setIncludeStat] = useState(true);
+  const [includeAdm, setIncludeAdm] = useState(true);
 
   const handleProcess = async () => {
     if (appMode === 'main') {
@@ -114,12 +125,18 @@ export default function App() {
       }
       setIsProcessing(false);
     } else {
-      if (!transfersFile || !statementFile || !payoutsFile) return;
+      let missingFiles = false;
+      if (includeFin && !transfersFile) missingFiles = true;
+      if (includeAdm && !payoutsFile) missingFiles = true;
+      if (includeStat && !statementFile && !transfersFile) missingFiles = true;
+
+      if (missingFiles) return;
+
       setIsProcessing(true);
       try {
-        const tData = await parseExcelFile(transfersFile, true);
-        const sData = await parseExcelFile(statementFile, true);
-        const pData = await parseExcelFile(payoutsFile, false);
+        const tData = (includeFin || includeStat) && transfersFile ? await parseExcelFile(transfersFile, true) : null;
+        const sData = includeStat && statementFile ? await parseExcelFile(statementFile, true) : null;
+        const pData = includeAdm && payoutsFile ? await parseExcelFile(payoutsFile, false) : [];
         
         const statuses = new Set();
         pData.forEach(p => {
@@ -179,15 +196,21 @@ export default function App() {
 
   // Triple mode results
   const results3Mode = React.useMemo(() => {
-    if (appMode !== 'sync3' || !rawTData || !rawSData || !rawPData || !hasProcessed) return null;
+    if (appMode !== 'sync3' || !hasProcessed) return null;
     const filteredPData = rawPData.filter(p => {
       if (p['Region'] === 'Georgia') return false;
       const st = p['Status'];
       if (!st) return false;
       return selectedStatuses.includes(st);
     });
-    return compareThreeFiles(rawTData, rawSData, filteredPData, { ignoreName, useTransliteration });
-  }, [appMode, rawTData, rawSData, rawPData, hasProcessed, selectedStatuses, ignoreName, useTransliteration]);
+    return compareThreeFiles(rawTData, rawSData, filteredPData, { 
+      ignoreName, 
+      useTransliteration,
+      includeFin,
+      includeStat,
+      includeAdm
+    });
+  }, [appMode, rawTData, rawSData, rawPData, hasProcessed, selectedStatuses, ignoreName, useTransliteration, includeFin, includeStat, includeAdm]);
 
   let filteredResults = null;
   if (results) {
@@ -341,44 +364,46 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>Անուն (Ֆինանսներ)</th>
-              <th>Հաշվեհամար (Ֆինանսներ)</th>
-              <th>Գումար (Ֆինանսներ)</th>
-              <th>Ամսաթիվ (Ֆինանսներ)</th>
+              {includeFin && <th>Անուն (Ֆինանսներ)</th>}
+              {includeFin && <th>Հաշվեհամար (Ֆինանսներ)</th>}
+              {includeFin && <th>Գումար (Ֆինանսներ)</th>}
+              {includeFin && <th>Ամսաթիվ (Ֆինանսներ)</th>}
               
-              <th>Գումար (Քաղվածք)</th>
-              <th>Ստացող (Քաղվածք)</th>
+              {includeStat && <th>Գումար (Քաղվածք)</th>}
+              {includeStat && <th>Ստացող (Քաղվածք)</th>}
               
-              <th>Կարգավիճակ (Ադմինկա)</th>
-              <th>Անուն (Ադմինկա)</th>
-              <th>Հաշվեհամար (Ադմինկա)</th>
-              <th>Գումար (Ադմինկա)</th>
-              <th>Ամսաթիվ (Ադմինկա)</th>
+              {includeAdm && <th>Կարգավիճակ (Ադմինկա)</th>}
+              {includeAdm && <th>Անուն (Ադմինկա)</th>}
+              {includeAdm && <th>Հաշվեհամար (Ադմինկա)</th>}
+              {includeAdm && <th>Գումար (Ադմինկա)</th>}
+              {includeAdm && <th>Ամսաթիվ (Ադմինկա)</th>}
             </tr>
           </thead>
           <tbody>
             {dataToRender.map((m, i) => {
               return (
                 <tr key={i}>
-                  <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawName : '-'}</td>
-                  <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawAcc : '-'}</td>
-                  <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawAmount : '-'}</td>
-                  <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawDate : '-'}</td>
+                  {includeFin && <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawName : '-'}</td>}
+                  {includeFin && <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawAcc : '-'}</td>}
+                  {includeFin && <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawAmount : '-'}</td>}
+                  {includeFin && <td className={!m.fin ? 'missing-cell' : ''}>{m.fin ? m.fin.rawDate : '-'}</td>}
                   
-                  <td className={!m.stat ? 'missing-cell' : ''}>{m.stat ? m.stat.rawAmount : '-'}</td>
-                  <td className={!m.stat ? 'missing-cell' : ''}>{m.stat ? m.stat.rawRecipient : '-'}</td>
+                  {includeStat && <td className={!m.stat ? 'missing-cell' : ''}>{m.stat ? m.stat.rawAmount : '-'}</td>}
+                  {includeStat && <td className={!m.stat ? 'missing-cell' : ''}>{m.stat ? m.stat.rawRecipient : '-'}</td>}
                   
-                  <td className={!m.adm ? 'missing-cell' : ''}>
-                    {m.adm ? (
-                      <span className={`badge ${m.adm.status === 'Payed' ? 'badge-success' : 'badge-warning'}`}>
-                        {m.adm.status || 'N/A'}
-                      </span>
-                    ) : '-'}
-                  </td>
-                  <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawName : '-'}</td>
-                  <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawAcc : '-'}</td>
-                  <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawAmount : '-'}</td>
-                  <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawModifyDate : '-'}</td>
+                  {includeAdm && (
+                    <td className={!m.adm ? 'missing-cell' : ''}>
+                      {m.adm ? (
+                        <span className={`badge ${m.adm.status === 'Payed' ? 'badge-success' : 'badge-warning'}`}>
+                          {m.adm.status || 'N/A'}
+                        </span>
+                      ) : '-'}
+                    </td>
+                  )}
+                  {includeAdm && <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawName : '-'}</td>}
+                  {includeAdm && <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawAcc : '-'}</td>}
+                  {includeAdm && <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawAmount : '-'}</td>}
+                  {includeAdm && <td className={!m.adm ? 'missing-cell' : ''}>{m.adm ? m.adm.rawModifyDate : '-'}</td>}
                 </tr>
               );
             })}
@@ -390,19 +415,50 @@ export default function App() {
 
   const renderStats3Mode = () => {
     if (!filtered3ModeResults) return null;
-    const total = filtered3ModeResults.matches.length;
-    const allThree = filtered3ModeResults.matches.filter(m => m.fin && m.stat && m.adm).length;
-    const missingFin = filtered3ModeResults.matches.filter(m => !m.fin).length;
-    const missingStat = filtered3ModeResults.matches.filter(m => !m.stat).length;
-    const missingAdm = filtered3ModeResults.matches.filter(m => !m.adm).length;
+    const matches = filtered3ModeResults.matches;
+    const totalCount = matches.length;
+    
+    const getAmount = (m) => {
+      if (m.fin && m.fin.amount) return m.fin.amount;
+      if (m.stat && m.stat.amount) return m.stat.amount;
+      if (m.adm && m.adm.amount) return m.adm.amount;
+      return 0;
+    };
+
+    const formatCurrency = (val) => val.toLocaleString('en-US') + ' ֏';
+    
+    const totalSum = matches.reduce((acc, m) => acc + getAmount(m), 0);
+
+    const isMatch = (m) => {
+      if (includeFin && !m.fin) return false;
+      if (includeStat && !m.stat) return false;
+      if (includeAdm && !m.adm) return false;
+      return true;
+    };
+
+    const matchedItems = matches.filter(isMatch);
+    const matchedCount = matchedItems.length;
+    const matchedSum = matchedItems.reduce((acc, m) => acc + getAmount(m), 0);
+
+    const missingFinItems = includeFin ? matches.filter(m => !m.fin) : [];
+    const missingFinCount = missingFinItems.length;
+    const missingFinSum = missingFinItems.reduce((acc, m) => acc + getAmount(m), 0);
+
+    const missingStatItems = includeStat ? matches.filter(m => !m.stat) : [];
+    const missingStatCount = missingStatItems.length;
+    const missingStatSum = missingStatItems.reduce((acc, m) => acc + getAmount(m), 0);
+
+    const missingAdmItems = includeAdm ? matches.filter(m => !m.adm) : [];
+    const missingAdmCount = missingAdmItems.length;
+    const missingAdmSum = missingAdmItems.reduce((acc, m) => acc + getAmount(m), 0);
 
     return (
       <div className="dashboard-grid">
-        <StatCard title="Ընդհանուր տողեր" value={total} icon={FileText} type="info" />
-        <StatCard title="Համընկնում բոլորում" value={allThree} icon={CheckCircle} type="success" />
-        <StatCard title="Բացակայում է Ֆինանսներում" value={missingFin} icon={HelpCircle} type="missing" />
-        <StatCard title="Բացակայում է Քաղվածքում" value={missingStat} icon={HelpCircle} type="missing" />
-        <StatCard title="Բացակայում է Ադմինկայում" value={missingAdm} icon={XCircle} type="error" />
+        <StatCard title="Ընդհանուր տողեր" value={totalCount} subValue={formatCurrency(totalSum)} icon={FileText} type="info" />
+        <StatCard title="Համընկնում բոլորում" value={matchedCount} subValue={formatCurrency(matchedSum)} icon={CheckCircle} type="success" />
+        {includeFin && <StatCard title="Բացակայում է Ֆինանսներում" value={missingFinCount} subValue={formatCurrency(missingFinSum)} icon={HelpCircle} type="missing" />}
+        {includeStat && <StatCard title="Բացակայում է Քաղվածքում" value={missingStatCount} subValue={formatCurrency(missingStatSum)} icon={HelpCircle} type="missing" />}
+        {includeAdm && <StatCard title="Բացակայում է Ադմինկայում" value={missingAdmCount} subValue={formatCurrency(missingAdmSum)} icon={XCircle} type="error" />}
       </div>
     );
   };
@@ -440,7 +496,7 @@ export default function App() {
         />
         {appMode === 'sync3' && (
           <Dropzone 
-            label="Statement (Քաղվածք)" 
+            label="Statement (Քաղվածք) (Ոչ պարտադիր)" 
             file={statementFile} 
             onDrop={(f) => { setStatementFile(f); setHasProcessed(false); }}
             iconColor="#9b59b6"
@@ -465,6 +521,23 @@ export default function App() {
         </label>
       </div>
 
+      {appMode === 'sync3' && (
+        <div style={{ display: 'flex', gap: '2rem', justifyContent: 'center', marginBottom: '2rem', flexWrap: 'wrap', background: 'rgba(255,255,255,0.4)', padding: '1rem', borderRadius: '12px' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: 'var(--text-secondary)', fontWeight: 'bold' }}>
+            <input type="checkbox" checked={includeFin} onChange={(e) => setIncludeFin(e.target.checked)} />
+            Ներառել Ֆինանսներ
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: 'var(--text-secondary)', fontWeight: 'bold' }}>
+            <input type="checkbox" checked={includeStat} onChange={(e) => setIncludeStat(e.target.checked)} />
+            Ներառել Քաղվածք
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: 'var(--text-secondary)', fontWeight: 'bold' }}>
+            <input type="checkbox" checked={includeAdm} onChange={(e) => setIncludeAdm(e.target.checked)} />
+            Ներառել Ադմինկա
+          </label>
+        </div>
+      )}
+
       {!hasProcessed && (
         <div style={{ textAlign: 'center', marginBottom: '3rem' }}>
           <button 
@@ -473,7 +546,12 @@ export default function App() {
             disabled={
               isProcessing || 
               (appMode === 'main' && (!transfersFile || !payoutsFile)) ||
-              (appMode === 'sync3' && (!transfersFile || !statementFile || !payoutsFile))
+              (appMode === 'sync3' && (
+                (includeFin && !transfersFile) ||
+                (includeAdm && !payoutsFile) ||
+                (includeStat && !statementFile && !transfersFile) ||
+                (!includeFin && !includeStat && !includeAdm)
+              ))
             }
           >
             {isProcessing ? "Մշակվում է..." : "Սկսել ստուգումը"}
@@ -569,7 +647,7 @@ export default function App() {
                   if (appMode === 'main') {
                     exportToExcel(filteredResults);
                   } else {
-                    exportToExcel3Mode(filtered3ModeResults);
+                    exportToExcel3Mode(filtered3ModeResults, 'payscheck_triple_sync.xlsx', { includeFin, includeStat, includeAdm });
                   }
                 }} style={{ margin: 0 }}>
                   <Download size={18} /> Արտահանել
