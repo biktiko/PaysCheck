@@ -276,6 +276,9 @@ export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options =
   const sDataRaw = [];
   const transfers = transfersRaw && transfersRaw.length > 0 ? transfersRaw.slice(1) : [];
 
+  const returnsList = [];
+  const returnsByAccount = {};
+
   if (isCombined) {
     transfers.forEach(row => {
       const rawName = row[0] || '';
@@ -287,15 +290,21 @@ export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options =
 
       const isFinEmpty = !rawName && !rawAcc && !rawAmountFin && !rawDate;
       const isStatEmpty = !rawAmountStat && !rawRecipient;
+      const isReturn = String(rawDate).toLowerCase().includes('վերադարձ');
 
       if (!isFinEmpty) {
-        tDataRaw.push({
+        const finItem = {
           type: 'fin',
           rawName, name: cleanString(rawName),
           rawAcc, account: cleanAccount(rawAcc),
           rawAmount: rawAmountFin, amount: cleanAmount(rawAmountFin),
           rawDate: formatExcelDate(rawDate)
-        });
+        };
+        if (isReturn) {
+          returnsList.push(finItem);
+        } else {
+          tDataRaw.push(finItem);
+        }
       }
 
       if (!isStatEmpty) {
@@ -314,13 +323,22 @@ export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options =
       const rawName = row[0] || '';
       const rawAcc = row[1] || '';
       const rawAmount = row[2] || '';
-      tDataRaw.push({
+      const rawDateStr = row[3] || '';
+      const isReturn = String(rawDateStr).toLowerCase().includes('վերադարձ');
+      
+      const finItem = {
         type: 'fin',
         rawName, name: cleanString(rawName),
         rawAcc, account: cleanAccount(rawAcc),
         rawAmount, amount: cleanAmount(rawAmount),
-        rawDate: formatExcelDate(row[3])
-      });
+        rawDate: formatExcelDate(rawDateStr)
+      };
+      
+      if (isReturn) {
+        returnsList.push(finItem);
+      } else {
+        tDataRaw.push(finItem);
+      }
     });
 
     if (statementRaw && statementRaw.length > 0) {
@@ -340,8 +358,30 @@ export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options =
     }
   }
 
+  // Process returns
+  returnsList.forEach(r => {
+    if (r.account) {
+      if (!returnsByAccount[r.account]) returnsByAccount[r.account] = { name: r.rawName, count: 0, sum: 0 };
+      returnsByAccount[r.account].count += 1;
+      returnsByAccount[r.account].sum += r.amount;
+    }
+  });
+
+  const finalSDataRaw = [];
+  const unmatchedReturns = [...returnsList];
+  
+  sDataRaw.forEach(s => {
+    const matchIdx = unmatchedReturns.findIndex(r => r.account === s.account && r.amount === s.amount);
+    if (matchIdx !== -1) {
+      // It's a returned transaction in statement, ignore it for comparison
+      unmatchedReturns.splice(matchIdx, 1);
+    } else {
+      finalSDataRaw.push(s);
+    }
+  });
+
   const tData = includeFin ? tDataRaw.filter(t => t.name !== '' || t.account !== '') : [];
-  const sData = includeStat ? sDataRaw.filter(s => s.name !== '' || s.account !== '') : [];
+  const sData = includeStat ? finalSDataRaw.filter(s => s.name !== '' || s.account !== '') : [];
 
   // 3. Admin
   const pData = payouts
@@ -390,7 +430,7 @@ export const compareThreeFiles = (transfersRaw, statementRaw, payouts, options =
     }
   });
 
-  return { matches };
+  return { matches, returnsByAccount };
 };
 
 export const exportToExcel3Mode = (results, filename = 'payscheck_triple_sync.xlsx', options = {}) => {
@@ -460,7 +500,9 @@ export const exportToExcel3Mode = (results, filename = 'payscheck_triple_sync.xl
           inStatNotAdmCount: 0,
           inStatNotAdmSum: 0,
           inAdmNotStatCount: 0,
-          inAdmNotStatSum: 0
+          inAdmNotStatSum: 0,
+          returnsCount: 0,
+          returnsSum: 0
         };
       }
 
@@ -473,6 +515,25 @@ export const exportToExcel3Mode = (results, filename = 'payscheck_triple_sync.xl
         summary[key].inAdmNotStatSum += (m.adm.amount || 0);
       }
     });
+    if (results.returnsByAccount) {
+      Object.keys(results.returnsByAccount).forEach(acc => {
+        const key = acc;
+        if (!summary[key]) {
+          summary[key] = {
+            name: results.returnsByAccount[acc].name || 'Անհայտ',
+            account: acc,
+            inStatNotAdmCount: 0,
+            inStatNotAdmSum: 0,
+            inAdmNotStatCount: 0,
+            inAdmNotStatSum: 0,
+            returnsCount: 0,
+            returnsSum: 0
+          };
+        }
+        summary[key].returnsCount = results.returnsByAccount[acc].count;
+        summary[key].returnsSum = results.returnsByAccount[acc].sum;
+      });
+    }
 
     const summaryHeaders = [
       'Անուն',
@@ -480,19 +541,23 @@ export const exportToExcel3Mode = (results, filename = 'payscheck_triple_sync.xl
       'Կա Քաղվածքում, չկա Ադմինկայում (Քանակ)',
       'Կա Քաղվածքում, չկա Ադմինկայում (Գումար)',
       'Կա Ադմինկայում, չկա Քաղվածքում (Քանակ)',
-      'Կա Ադմինկայում, չկա Քաղվածքում (Գումար)'
+      'Կա Ադմինկայում, չկա Քաղվածքում (Գումար)',
+      'Վերադարձներ (Քանակ)',
+      'Վերադարձներ (Գումար)'
     ];
     const summaryData = [summaryHeaders];
 
     Object.values(summary).forEach(row => {
-      if (row.inStatNotAdmCount > 0 || row.inAdmNotStatCount > 0) {
+      if (row.inStatNotAdmCount > 0 || row.inAdmNotStatCount > 0 || row.returnsCount > 0) {
         summaryData.push([
           row.name,
           row.account,
           row.inStatNotAdmCount,
           row.inStatNotAdmSum,
           row.inAdmNotStatCount,
-          row.inAdmNotStatSum
+          row.inAdmNotStatSum,
+          row.returnsCount,
+          row.returnsSum
         ]);
       }
     });
